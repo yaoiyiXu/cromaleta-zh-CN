@@ -1,0 +1,243 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Text.Json;
+using System.IO;
+using System.Diagnostics;
+using Studio.Art;
+using Studio.Core;
+using Microsoft.Win32;
+
+namespace Studio.App;
+
+internal partial class MainWindow
+{
+    void Home(StackPanel panel)
+    {
+        panel.Children.Add(Heading(L("Tu escritorio, a tu manera", "A workspace of your own")));
+        panel.Children.Add(Body(L("Arrastra carpetas a la ventana. Selecciona un diseño y revisa los cambios antes de aplicarlos. Cada operación queda en el historial.",
+            "Drop folders onto the window. Choose a design, then review the changes before applying them. Find each operation in History.")));
+        panel.Children.Add(Gap(ActionButton(L("Elegir carpetas", "Choose folders"), "\uE8B7", PickFolders, true), 0, 15));
+        panel.Children.Add(Heading(L("Accesos rápidos", "Quick actions")));
+        foreach (int i in new[] { 2, 3, 4, 5, 6 }) panel.Children.Add(Gap(ActionButton(Pages[i], glyphs[i], () => Navigate(i)), 0, 3, 0, 4));
+        panel.Children.Add(Heading(L("Tu biblioteca", "Your library")));
+        panel.Children.Add(Body(L($"{Catalog.All.Count} diseños · {vm.Prefs.Favorites.Count} favoritos · {vm.Prefs.Presets.Count} presets",
+            (Zh.On ? $"{Catalog.All.Count} 款设计 · {vm.Prefs.Favorites.Count} 个收藏 · {vm.Prefs.Presets.Count} 个预设" : $"{Catalog.All.Count} designs · {vm.Prefs.Favorites.Count} favorites · {vm.Prefs.Presets.Count} presets"))));
+    }
+
+    void SavePreset() => SaveCopy(D);
+    void SaveCopy(Design design)
+    {
+        var name = Field(Zh.Title(design, En), L("Nombre", "Name")); name.MaxLength = 60;
+        Modal(L("Guardar como preset", "Save as preset"), name, () =>
+        {
+            var label = name.Text.Trim();
+            if (label.Length == 0 || vm.Prefs.Presets.Any(d => d.Name.Equals(label, StringComparison.OrdinalIgnoreCase)))
+            { Alert(L("Elige un nombre único.", "Choose a unique name."), true); return; }
+            var d = design with { Name = label, English = label, Collection = "Presets" };
+            AddPresets([d]); Dismiss(); vm.Edit(d); Navigate(4); Alert(L("Preset guardado", "Preset saved"));
+        }, L("Guardar", "Save"));
+        name.Focus(); name.SelectAll();
+    }
+    void ManagePreset(Design d)
+    {
+        var duplicate = ActionButton(L("Duplicar", "Duplicate"), "\uE8C8", () => SaveCopy(d));
+        var export = ActionButton(L("Exportar", "Export"), "\uE74E", () => ExportPack([d]));
+        var delete = ActionButton(L("Eliminar", "Delete"), "\uE74D", () => Modal(L("Eliminar preset", "Delete preset"), Body(d.Name), () =>
+        {
+            vm.Prefs.Presets.Remove(d); vm.Save(); Dismiss(); BuildPage();
+        }, L("Eliminar", "Delete")));
+        Modal(d.Name, Stack(duplicate, Gap(export, 0, 9, 0, 9), delete));
+    }
+    void AddPresets(List<Design> designs)
+    {
+        if (vm.Prefs.Presets.Count + designs.Count > 256) throw new InvalidDataException("Max. 256 presets");
+        var old = vm.Prefs.Presets;
+        vm.Prefs.Presets = [.. old, .. designs];
+        try { vm.Save(); } catch { vm.Prefs.Presets = old; throw; }
+    }
+    void ExportPack(List<Design> designs)
+    {
+        if (designs.Count == 0) { Alert(L("Primero guarda un preset.", "Save a preset first.")); return; }
+        var dialog = new SaveFileDialog { FileName = "Cromaleta", Filter = "Cromaleta|*.cromapack" };
+        if (dialog.ShowDialog(this) == true) SaveExport(dialog.FileName, JsonSerializer.SerializeToUtf8Bytes(designs));
+    }
+    void LoadPack()
+    {
+        var dialog = new OpenFileDialog { Filter = "Cromaleta|*.cromapack" };
+        if (dialog.ShowDialog(this) != true) return;
+        var items = Workspace.Read<List<Design>>(dialog.FileName);
+        if (items.Count is < 1 or > 256) throw new InvalidDataException("1–256 presets");
+        var used = vm.Prefs.Presets.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var designs = new List<Design>();
+        foreach (var item in items)
+        {
+            var raw = item.Validate().Title(En);
+            var label = raw[..Math.Min(raw.Length, 60)];
+            var name = label; int i = 1;
+            while (!used.Add(name)) name = label + " " + (++i);
+            designs.Add(item with { Name = name, English = name, Collection = "Presets" });
+        }
+        Modal(L("Importar presets", "Import presets"), Body(string.Join("\n", designs.Select(d => d.Name))), () =>
+        { AddPresets(designs); Dismiss(); Navigate(4); }, L("Importar", "Import"));
+    }
+
+    void Rules(StackPanel panel)
+    {
+        string[] types = En ? Zh.Labels(["Exact name", "Regular expression", "Location", "Depth", "Extension", "Category", "Project type"]) :
+            ["Nombre exacto", "Expresión regular", "Ubicación", "Profundidad", "Extensión", "Categoría", "Tipo de proyecto"];
+        string[] hints = [Zh.On ? "项目" : "Projects", Zh.On ? "^照片.*" : "^Photos.*", L("Ruta absoluta", "Absolute path"), "0, 1, 2…", "png, md, jpg…", "git, photos, docs, music, finance, code, video, downloads, backup, other", string.Join(", ", Rule.Projects)];
+        panel.Children.Add(Body(L("La primera regla que coincida fija el diseño. Solo se ejecutan bajo demanda sobre la selección de Mis carpetas.",
+            "The first match sets the design. Rules run on demand on the selection in My folders.")));
+        int kind = 0;
+        var input = Field("", L("Valor", "Value"));
+        var hint = Body(hints[0]);
+        int projectIndex = 0;
+        var projects = Choice("Node.js", ["Node.js", "Rust", "Python", ".NET", "Docker", "Obsidian", "Git", "Go", "Java", "PHP", "Ruby", "Flutter", "CMake", "Unity"],
+            i => input.Text = Rule.Projects[projectIndex = i], 0);
+        projects.Visibility = Visibility.Collapsed;
+        var dropdown = Choice(types[0], types, i =>
+        {
+            kind = i;
+            bool project = i == (int)MatchKind.Project;
+            input.Visibility = project ? Visibility.Collapsed : Visibility.Visible;
+            projects.Visibility = project ? Visibility.Visible : Visibility.Collapsed;
+            input.Text = project ? Rule.Projects[projectIndex] : "";
+            hint.Text = hints[i];
+        }, 0);
+        panel.Children.Add(Heading(L("Nueva regla", "New rule")));
+        panel.Children.Add(Gap(dropdown, 0, 0, 0, 8)); panel.Children.Add(input); panel.Children.Add(projects); panel.Children.Add(Gap(hint, 0, 6));
+        panel.Children.Add(Gap(ActionButton(L("Añadir con diseño actual", "Add with current design"), "\uE710", () =>
+        {
+            var rule = new Rule((MatchKind)kind, input.Text.Trim(), D).Validate();
+            if (vm.Prefs.Rules.Count >= 100) throw new InvalidDataException("Max. 100");
+            vm.Prefs.Rules.Add(rule);
+            try { vm.Save(); } catch { vm.Prefs.Rules.RemoveAt(vm.Prefs.Rules.Count - 1); throw; }
+            BuildPage();
+        }), 0, 10));
+        panel.Children.Add(Gap(ActionButton(L("Añadir reglas sugeridas", "Add suggested rules"), "\uE945", SuggestRules), 0, 8));
+        if (vm.Prefs.Rules.Count == 0) return;
+        panel.Children.Add(Heading(L("Orden de evaluación", "Evaluation order")));
+        foreach (var (index, r) in vm.Prefs.Rules.Index())
+        {
+            var up = Key("\uE70E", L("Subir", "Move up"), () =>
+            {
+                vm.Prefs.Rules.RemoveAt(index); vm.Prefs.Rules.Insert(index - 1, r); vm.Save(); BuildPage();
+            });
+            up.IsEnabled = index > 0;
+            var remove = Key("\uE74D", L("Eliminar regla", "Delete rule"), () => Modal(L("Eliminar regla", "Delete rule"), Body(r.Value), () =>
+            { vm.Prefs.Rules.RemoveAt(index); vm.Save(); Dismiss(); BuildPage(); }));
+            panel.Children.Add(Gap(Box(Split(Split(Gap(Pic(Thumb(r.Style), 38), 0, 0, 10), Stack(T(types[(int)r.Kind] + " · " + r.Value, 13, "Text", true),
+                T(Zh.Title(r.Style, En), 12, "Muted")), Dock.Left), H(up, remove))), 0, 4));
+        }
+        panel.Children.Add(Gap(Check(L("Incluir subcarpetas", "Include subfolders"), vm.Recursive, v => vm.Recursive = v), 0, 13));
+        panel.Children.Add(Gap(ActionButton(L("Previsualizar reglas", "Preview rules"), "\uE945", () => Apply(true), true), 0, 15));
+    }
+    const string MenuKey = @"Software\Classes\Directory\shell\Cromaleta";
+    const string QuickMenuKey = @"Software\Classes\Directory\shell\CromaletaQuick";
+    const string NewMenuKey = @"Software\Classes\Directory\Background\shell\CromaletaNew";
+    void ChangeContextMenu(bool enable)
+    {
+        string exe = Path.Combine(Installation.Root, "Cromaleta.exe");
+        string command = "\"" + exe + "\" \"%1\"";
+        string quickCommand = "\"" + exe + "\" --quick \"%1\"";
+        string newCommand = "\"" + exe + "\" --new \"%V\"";
+        using (var existing = Registry.CurrentUser.OpenSubKey(MenuKey))
+            if (enable && existing != null) throw new IOException(L("La entrada ya existe.", "Entry already exists."));
+        using (var key = Registry.CurrentUser.OpenSubKey(MenuKey + @"\command"))
+            if (key != null && (string?)key.GetValue("") != command) throw new IOException(L("Otra instalación controla la entrada.", "Another install owns the entry."));
+        if (enable)
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(MenuKey);
+            k.SetValue("", "Cromaleta"); k.SetValue("Icon", "\"" + exe + "\",0");
+            using var sub = k.CreateSubKey("command"); sub.SetValue("", command);
+            using var qk = Registry.CurrentUser.CreateSubKey(QuickMenuKey);
+            qk.SetValue("", Zh.Text("Cromaleta · Quick Paint")); qk.SetValue("Icon", "\"" + exe + "\",0");
+            using var qsub = qk.CreateSubKey("command"); qsub.SetValue("", quickCommand);
+            using var nk = Registry.CurrentUser.CreateSubKey(NewMenuKey);
+            nk.SetValue("", L("Nueva carpeta con Cromaleta", "New folder with Cromaleta")); nk.SetValue("Icon", "\"" + exe + "\",0");
+            using var nsub = nk.CreateSubKey("command"); nsub.SetValue("", newCommand);
+        }
+        else
+        {
+            Registry.CurrentUser.DeleteSubKey(MenuKey + @"\command", false);
+            Registry.CurrentUser.DeleteSubKey(MenuKey, false);
+            using var qkey = Registry.CurrentUser.OpenSubKey(QuickMenuKey + @"\command");
+            if (qkey == null || (string?)qkey.GetValue("") == quickCommand)
+            {
+                Registry.CurrentUser.DeleteSubKey(QuickMenuKey + @"\command", false);
+                Registry.CurrentUser.DeleteSubKey(QuickMenuKey, false);
+            }
+            using var nkey = Registry.CurrentUser.OpenSubKey(NewMenuKey + @"\command");
+            if (nkey == null || (string?)nkey.GetValue("") == newCommand)
+            {
+                Registry.CurrentUser.DeleteSubKey(NewMenuKey + @"\command", false);
+                Registry.CurrentUser.DeleteSubKey(NewMenuKey, false);
+            }
+        }
+        BuildPage();
+    }
+    void Settings(StackPanel panel)
+    {
+        UpdateSection(panel);
+        panel.Children.Add(Heading(L("Apariencia y temas", "Appearance & themes")));
+        void SetTheme(int id) { vm.Prefs.Theme = id; vm.Save(); App.Theme(id); RefreshAll(); }
+        panel.Children.Add(Box(Tabs(En ? Zh.Labels(["System", "Dark", "Light"]) : ["Sistema", "Oscuro", "Claro"],
+            vm.Prefs.Theme <= 2 ? vm.Prefs.Theme : -1, SetTheme), "Field", 3));
+        panel.Children.Add(Gap(Box(Tabs(En ? Zh.Labels(["Nirela Sand", "Midnight Indigo", "Forest"]) : ["Arena Nirela", "Noche Índigo", "Bosque"],
+            vm.Prefs.Theme >= 3 ? vm.Prefs.Theme - 3 : -1, i => SetTheme(i + 3)), "Field", 3), 0, 7));
+
+        panel.Children.Add(Heading(L("Interfaz y espacio de trabajo", "Interface & workspace")));
+        panel.Children.Add(Gap(Check(L("Modo compacto (Studio Floating)", "Compact mode (Studio Floating)"), vm.Prefs.StudioFloating, _ => ToggleStudioFloating()), 0, 4, 0, 8));
+        panel.Children.Add(Gap(Check(L("Auto-expandir barra lateral al acercar el ratón", "Auto-expand sidebar on mouse hover"), vm.Prefs.HoverSidebar, _ => ToggleHoverSidebar()), 0, 2, 0, 8));
+        panel.Children.Add(Gap(Check(L("Super Dock flotante (oculta el inspector lateral)", "Floating Super Dock (hides right inspector)"), vm.Prefs.SuperDock, _ => ToggleSuperDock()), 0, 2, 0, 8));
+        panel.Children.Add(Gap(Check(L("Croma vivo (halo y aro adaptados a la carpeta)", "Living chroma (halo & ring tinted to active folder)"), vm.Prefs.LiveChroma, _ => ToggleLiveChroma()), 0, 2, 0, 4));
+        panel.Children.Add(Heading(L("Animaciones", "Animations")));
+        panel.Children.Add(Box(Tabs(En ? Zh.Labels(["System", "Fluid", "Reduced"]) : ["Sistema", "Fluidas", "Reducidas"], vm.Prefs.MotionMode,
+            i =>
+            {
+                var old = vm.Prefs.MotionMode;
+                if (old == i) return;
+                vm.Prefs.MotionMode = i;
+                try { vm.Save(); }
+                catch { vm.Prefs.MotionMode = old; throw; }
+                Motion.Mode = i;
+                RefreshAll();
+                Alert(Motion.Enabled ? L("Animaciones fluidas activadas", "Fluid animations enabled") :
+                    L("Movimiento reducido", "Reduced motion"));
+            }), "Field", 3));
+        if (SystemParameters.HighContrast)
+            panel.Children.Add(Body(L("El contraste alto de Windows desactiva el movimiento.", "Windows high contrast turns motion off.")));
+        panel.Children.Add(Heading(L("Idioma", "Language")));
+        panel.Children.Add(Box(Tabs(["简体中文", "English", "Español"], Zh.On ? 0 : En ? 1 : 2, i => { vm.SelectLanguage(2 - i); RefreshAll(); }), "Field", 3));
+        panel.Children.Add(Heading(L("Explorador de Windows", "File Explorer")));
+        using var entry = Registry.CurrentUser.OpenSubKey(MenuKey + @"\command");
+        var enabled = entry != null;
+        panel.Children.Add(Body(L("Añade «Cromaleta», «Cromaleta · Quick Paint» y «Nueva carpeta con Cromaleta» (al hacer clic derecho en el espacio vacío de cualquier carpeta o del Escritorio, bajo «Mostrar más opciones» / Shift+Clic derecho) solo para este usuario. Quítalo aquí antes de mover el ejecutable.",
+            "Adds «Cromaleta», «Cromaleta · Quick Paint», and «New folder with Cromaleta» (right-click empty space inside any folder or Desktop under Show more options / Shift+Right-click) for the current user. Remove it here before moving the executable.")));
+        panel.Children.Add(Gap(ActionButton(enabled ? L("Quitar acceso", "Remove shortcut") : L("Añadir acceso", "Add shortcut"), "\uE8B7", () => ChangeContextMenu(!enabled)), 0, 8));
+        panel.Children.Add(Heading(L("Datos y copias locales", "Local data and backups")));
+        panel.Children.Add(Body(Journal.IsPortable
+            ? L("Modo portable activo (portable.flag detectado). Preferencias e historial se guardan en la carpeta data junto al ejecutable.",
+                "Portable mode active (portable.flag detected). Preferences and history are stored in the data folder next to the executable.")
+            : L("Los iconos viajan con la carpeta. Conserva el historial para restaurar originales. Para modo 100 % portable en USB, crea un archivo vacío «portable.flag» junto a Cromaleta.exe.",
+                "Icons travel with folders. Keep history files to restore originals. For 100% USB portable mode, place an empty «portable.flag» file next to Cromaleta.exe.")));
+        panel.Children.Add(Gap(ActionButton(L("Guardar copia", "Save backup"), "\uE74E", Backup), 0, 10));
+        panel.Children.Add(Gap(ActionButton(L("Abrir datos locales", "Open local data"), "\uE8B7", () => Process.Start(new ProcessStartInfo(vm.Engine.History.Root) { UseShellExecute = true })), 0, 7));
+    }
+    void Backup()
+    {
+        var dialog = new SaveFileDialog { FileName = "Cromaleta-" + DateTime.Now.ToString("yyyyMMdd"), Filter = "ZIP|*.zip" };
+        if (dialog.ShowDialog(this) != true) return;
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+        {
+            foreach (var path in Directory.EnumerateFiles(vm.Engine.History.Root, "*.json"))
+            {
+                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Link");
+                using var output = zip.CreateEntry(Path.GetFileName(path)).Open();
+                using var input = File.OpenRead(path); input.CopyTo(output);
+            }
+        }
+        SaveExport(dialog.FileName, ms.ToArray());
+    }
+}
