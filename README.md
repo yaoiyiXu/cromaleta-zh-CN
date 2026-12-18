@@ -2,7 +2,33 @@
 
 基于 [sleepyyhctrr/cromaleta v0.4.0](https://github.com/sleepyyhctrr/cromaleta/tree/v0.4.0) 的 Windows 11 x64 桌面应用汉化版。可在文件资源管理器中为文件夹设置颜色、图标与封面，并通过历史记录撤销。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
+  <img src="docs/images/library-light.png" alt="简体中文图标库，内置 110 款设计，右侧可预览图标并调整颜色、质感和符号">
+</picture>
+
 首次打开默认使用简体中文。在 **设置 → 语言** 中可切换到英语或西班牙语。图标库支持用“场记板”“照片”等中文词语检索，符号选择器也支持中文搜索。自建预设和导入图标保留原名。
+
+## 中文界面预览
+
+| 快速上色 | 新建个性化文件夹 |
+| :---: | :---: |
+| ![为“旅行照片”选择相机图标，预览更换前后的效果](docs/images/quick-paint.png) | ![在“视频项目”中新建“剪辑工程”文件夹，选用电影场记板造型](docs/images/new-folder.png) |
+
+| 设计工作室 | 拟物造型 |
+| :---: | :---: |
+| ![调整“极光”的渐变角度、材质和光照，预览不同尺寸的图标](docs/images/studio.png) | ![在深夜靛蓝主题下预览电影场记板和其他拟物造型](docs/images/shapes.png) |
+| **色轮与调色板** | **符号选择器** |
+| ![从色轮选择主色，生成五种邻近色并保存为调色板](docs/images/palettes.png) | ![从 364 个符号中用中文、英文或西班牙文搜索](docs/images/symbols.png) |
+
+<details>
+<summary>查看语言和主题设置</summary>
+
+![设置页选中了简体中文和暖沙主题](docs/images/settings.png)
+
+对比图标库的[浅色主题](docs/images/library-light.png)和[深夜靛蓝主题](docs/images/library-dark.png)。
+
+</details>
 
 ## 从源码运行
 
