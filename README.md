@@ -1,5 +1,9 @@
 # Cromaleta 简体中文版
 
+**[下载 Windows x64 中文免安装版](https://github.com/yaoiyiXu/cromaleta-zh-CN/releases/download/v0.4.0-zh-CN/Cromaleta-0.4.0-zh-CN-Portable.zip)** · [图文上手教程](docs/QUICKSTART.md) · [版本与校验值](https://github.com/yaoiyiXu/cromaleta-zh-CN/releases/latest)
+
+下载 ZIP 后选择 **全部解压**，双击 **Cromaleta.exe** 即可使用。无需安装 .NET。
+
 基于 [sleepyyhctrr/cromaleta v0.4.0](https://github.com/sleepyyhctrr/cromaleta/tree/v0.4.0) 的 Windows 11 x64 桌面应用汉化版。可在文件资源管理器中为文件夹设置颜色、图标与封面，并通过历史记录撤销。
 
 <picture>
